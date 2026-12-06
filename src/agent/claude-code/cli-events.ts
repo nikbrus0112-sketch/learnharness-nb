@@ -9,7 +9,7 @@ export type CliStopDetails = {
 
 export type CliBlock =
 	| { type: "text"; text?: string }
-	| { type: "thinking"; thinking?: string }
+	| { type: "thinking"; thinking?: string; signature?: string }
 	| { type: "toolUse"; id: string; name: string };
 
 export type CliEvent =
@@ -17,6 +17,8 @@ export type CliEvent =
 	| { type: "blockStart"; index: number; block: CliBlock }
 	| { type: "textDelta"; index: number; text: string }
 	| { type: "thinkingDelta"; index: number; thinking: string }
+	/** The thinking block's opaque signature; the narration guard reads its header. */
+	| { type: "signatureDelta"; index: number; signature: string }
 	| { type: "toolInputDelta"; index: number; partialJson: string }
 	| { type: "blockStop"; index: number }
 	| { type: "messageDelta"; stopReason: string | null; stopDetails?: CliStopDetails; usage: CliUsage }
@@ -36,7 +38,7 @@ type RawUsage = {
 	cache_creation_input_tokens?: number | null;
 };
 
-type RawContentBlock = { type: string; id?: string; name?: string; text?: string; thinking?: string };
+type RawContentBlock = { type: string; id?: string; name?: string; text?: string; thinking?: string; signature?: string };
 
 type RawStopDetails = {
 	type?: string;
@@ -48,6 +50,7 @@ type RawDelta = {
 	type?: string;
 	text?: string;
 	thinking?: string;
+	signature?: string;
 	partial_json?: string;
 	stop_reason?: string | null;
 	stop_details?: RawStopDetails | null;
@@ -109,10 +112,12 @@ function toBlock(raw: RawContentBlock): CliBlock | null {
 				? { type: "text", text: raw.text }
 				: { type: "text" };
 
-		case "thinking":
-			return typeof raw.thinking === "string" && raw.thinking.length > 0
-				? { type: "thinking", thinking: raw.thinking }
-				: { type: "thinking" };
+		case "thinking": {
+			const block: CliBlock = { type: "thinking" };
+			if (typeof raw.thinking === "string" && raw.thinking.length > 0) block.thinking = raw.thinking;
+			if (typeof raw.signature === "string" && raw.signature.length > 0) block.signature = raw.signature;
+			return block;
+		}
 
 		case "tool_use":
 			if (typeof raw.id !== "string" || typeof raw.name !== "string") return null;
@@ -132,6 +137,10 @@ function parseDelta(index: number, delta: RawDelta): CliEvent | null {
 		case "thinking_delta":
 			if (typeof delta.thinking !== "string") return null;
 			return { type: "thinkingDelta", index, thinking: delta.thinking };
+
+		case "signature_delta":
+			if (typeof delta.signature !== "string" || delta.signature.length === 0) return null;
+			return { type: "signatureDelta", index, signature: delta.signature };
 
 		case "input_json_delta":
 			if (typeof delta.partial_json !== "string") return null;
