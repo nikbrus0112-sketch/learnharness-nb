@@ -1,0 +1,15 @@
+name: Upstream sync
+
+# Fork-only workflow: keeps this fork in step with amosblomqvist/learnharness main.
+# Placeholder for now (plan Phase 1.1); the merge, checks and PR logic come next.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "upstream-sync workflow is installed"
