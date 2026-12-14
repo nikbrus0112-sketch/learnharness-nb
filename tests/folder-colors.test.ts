@@ -56,9 +56,9 @@ describe("folderColoring", () => {
 
 	it("lists only folders in use, oldest first, with counts and stable hues", () => {
 		assert.deepEqual(legend.map((e) => [e.folderId, e.count]), [["bio", 3], ["math", 2]]);
-		assert.equal(legend[0].hue, folderHue(0));
-		assert.equal(legend[1].hue, folderHue(1));
-		assert.notEqual(legend[0].hue, legend[1].hue);
+		assert.equal(legend[0]!.hue, folderHue(0));
+		assert.equal(legend[1]!.hue, folderHue(1));
+		assert.notEqual(legend[0]!.hue, legend[1]!.hue);
 	});
 });
 
