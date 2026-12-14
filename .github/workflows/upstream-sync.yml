@@ -1,15 +1,194 @@
 name: Upstream sync
 
-# Fork-only workflow: keeps this fork in step with amosblomqvist/learnharness main.
-# Placeholder for now (plan Phase 1.1); the merge, checks and PR logic come next.
+# Fork-only workflow (see CUSTOM.md). Once a day it merges
+# amosblomqvist/learnharness main into this fork's main, never rebasing, so
+# the fork's own commits stay as they are.
+#   up to date          -> nothing happens
+#   clean merge + green -> main is updated, any open sync PR is closed
+#   conflict            -> main untouched; PR "sync/upstream -> main" with upstream's code
+#   tests fail          -> main untouched; PR with the merged code and the failing step
 on:
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      base:
+        description: "Branch to sync into (testing only; normally main)"
+        default: main
+      upstream_ref:
+        description: "Branch of THIS repo to use as upstream (testing only; empty = real upstream main)"
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: upstream-sync-${{ inputs.base || 'main' }}
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  UPSTREAM_REPO: https://github.com/amosblomqvist/learnharness
+  BASE: ${{ inputs.base || 'main' }}
+  TEST_UPSTREAM: ${{ inputs.upstream_ref || '' }}
 
 jobs:
-  placeholder:
+  sync:
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - run: echo "upstream-sync workflow is installed"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE }}
+          fetch-depth: 0
+
+      - name: Point at upstream
+        id: up
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$TEST_UPSTREAM" ]; then
+            git fetch origin "$TEST_UPSTREAM"
+            echo "ref=origin/$TEST_UPSTREAM" >> "$GITHUB_OUTPUT"
+          else
+            git remote add upstream "$UPSTREAM_REPO"
+            git fetch upstream main
+            echo "ref=upstream/main" >> "$GITHUB_OUTPUT"
+          fi
+          # PR branch for this base; suffixed when testing so real PRs are never touched.
+          if [ "$BASE" = main ]; then echo "pr_branch=sync/upstream" >> "$GITHUB_OUTPUT";
+          else echo "pr_branch=sync/upstream-$BASE" | tr -c 'A-Za-z0-9/=_\n-' '-' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Merge upstream
+        id: merge
+        run: bash scripts/fork/sync.sh "${{ steps.up.outputs.ref }}" "$RUNNER_TEMP/conflicts.md" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        if: steps.merge.outputs.result == 'clean'
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+
+      - name: Check merged code
+        id: checks
+        if: steps.merge.outputs.result == 'clean'
+        run: |
+          set -o pipefail
+          run() {
+            echo "::group::$1"
+            if ! bash -c "$1" 2>&1 | tee -a "$RUNNER_TEMP/checks.log"; then
+              echo "::endgroup::"
+              echo "failed=$1" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            echo "::endgroup::"
+          }
+          run "npm ci"
+          run "npm run plugins:setup"
+          run "npm run typecheck"
+          run "npm test"
+          run "python3 -B -m unittest discover -s tests/skills"
+          run "npm run lint"
+
+      - name: Update ${{ env.BASE }}
+        if: steps.merge.outputs.result == 'clean' && steps.checks.outcome == 'success'
+        run: |
+          # Plain push: a fast-forward of the branch we checked out. It is
+          # refused (and the run fails loudly) if the branch moved meanwhile.
+          git push origin "HEAD:refs/heads/$BASE"
+          branch="${{ steps.up.outputs.pr_branch }}"
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].number // empty')
+          [ -n "$pr" ] || pr=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=upstream-sync&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and (.body | contains(\"sync-branch: $branch\")))][0].number // empty")
+          if [ -n "$pr" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+              -f body="Resolved: a later sync merged upstream \`${{ steps.merge.outputs.upstream_sha }}\` cleanly into \`$BASE\` with all checks passing. Closing."
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$pr" -f state=closed >/dev/null
+          fi
+          {
+            echo "### Synced ${{ steps.merge.outputs.incoming }} upstream commit(s) into \`$BASE\`"
+            git log --format='- %s' "HEAD^1..${{ steps.merge.outputs.upstream_sha }}" | head -100
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the attention PR
+        if: ${{ !cancelled() && (steps.merge.outputs.result == 'conflict' || (steps.merge.outputs.result == 'clean' && steps.checks.outcome == 'failure')) }}
+        run: |
+          branch="${{ steps.up.outputs.pr_branch }}"
+          up_sha="${{ steps.merge.outputs.upstream_sha }}"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="$RUNNER_TEMP/body.md"
+          if [ "${{ steps.merge.outputs.result }}" = conflict ]; then
+            # Push upstream's own commit; GitHub shows the conflict on the PR.
+            git push --force origin "$up_sha:refs/heads/$branch"
+            title="Upstream sync: merge conflicts need resolving"
+            {
+              echo "Upstream \`$up_sha\` (${{ steps.merge.outputs.incoming }} new commits) conflicts with \`$BASE\`. \`$BASE\` was **not** changed."
+              echo
+              echo "**Conflicting files**"
+              cat "$RUNNER_TEMP/conflicts.md"
+              echo
+              echo "**To resolve locally**"
+              echo '```sh'
+              echo "git fetch origin && git checkout $BASE && git pull"
+              echo "git merge origin/$branch   # fix the conflicts, keeping the fork's changes (CUSTOM.md)"
+              echo "npm test && git push"
+              echo '```'
+              echo "Pushing the resolved merge to \`$BASE\` closes this PR automatically. Run: $run_url"
+            } > "$body"
+          else
+            # Push the merged result so the PR shows exactly what failed.
+            git push --force origin "HEAD:refs/heads/$branch"
+            title="Upstream sync: checks fail after merging upstream"
+            {
+              echo "Upstream \`$up_sha\` (${{ steps.merge.outputs.incoming }} new commits) merges cleanly into \`$BASE\`, but **\`${{ steps.checks.outputs.failed }}\` fails** on the merged code. \`$BASE\` was **not** changed."
+              echo
+              echo "Log: $run_url"
+              echo
+              echo '<details><summary>Last 60 lines of output</summary>'
+              echo
+              echo '```'
+              tail -n 60 "$RUNNER_TEMP/checks.log"
+              echo '```'
+              echo '</details>'
+              echo
+              echo "Fix on this branch (\`$branch\`) and merge the PR, or fix on \`$BASE\`; the next clean sync closes this PR."
+            } > "$body"
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/labels" -f name=upstream-sync -f color=d93f0b \
+            -f description="Automatic upstream sync needs attention" >/dev/null 2>&1 || true
+          # One open item per branch: the PR if Actions may open PRs here,
+          # otherwise an issue (Settings -> Actions -> "Allow GitHub Actions to
+          # create and approve pull requests" switches it to a PR).
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].number // empty')
+          issue=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=upstream-sync&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and (.body | contains(\"sync-branch: $branch\")))][0].number // empty")
+          echo "<!-- sync-branch: $branch -->" >> "$body"
+          item="$pr"
+          if [ -z "$item" ] && [ -z "$issue" ]; then
+            item=$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base="$BASE" -F body=@"$body" --jq .number 2>/dev/null) || item=""
+            if [ -z "$item" ]; then
+              {
+                echo
+                echo "Compare: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch"
+              } >> "$body"
+              item=$(gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$body" --jq .number) || {
+                echo "::error::$title. Could not open a PR or an issue: allow Actions to create pull requests (Settings > Actions > General) or enable Issues. Details below."
+                cat "$body" >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+              }
+            fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$item/labels" -f 'labels[]=upstream-sync' >/dev/null
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$item/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER" >/dev/null || true
+          else
+            item="${item:-$issue}"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$item" -f title="$title" -F body=@"$body" >/dev/null
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$item/comments" -f body="Still needs attention as of upstream \`$up_sha\`. $run_url" >/dev/null
+          fi
+          echo "### Attention needed: #$item" >> "$GITHUB_STEP_SUMMARY"
+          # Fail the run so GitHub's failure email reaches the owner too.
+          exit 1
