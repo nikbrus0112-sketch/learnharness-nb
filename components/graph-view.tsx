@@ -71,8 +71,8 @@ import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImpo
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, loadLayout3D, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot, type Position3D } from "@/src/core";
+import { FileTextIcon, ListTreeIcon, Loader2Icon, PaletteIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { folderColoring, folderHex, graphFolderIds, graphFolderVisibleIds, incrementalLayout, loadLayout3D, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot, type Position3D } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 // Type-only: the 3D renderer (three.js) and its layout engine load through
@@ -134,6 +134,8 @@ const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
 const CAMERA_3D_STORAGE_KEY = "lh.graph.camera3d.v1";
 /** The 2D/3D choice (approved 3D plan): per-device view state. */
 const VIEW_MODE_STORAGE_KEY = "lh.graph.view-mode.v1";
+/** Color-by-folder in 3D (fork feature): per-device view state. */
+const FOLDER_COLORS_STORAGE_KEY = "lh.graph.folder-colors.v1";
 
 /** Which renderer draws the graph. */
 export type GraphViewMode = "2d" | "3d";
@@ -853,6 +855,8 @@ export function GraphChromeRow({
 	onOpenChains,
 	viewMode,
 	onViewMode,
+	folderColors = false,
+	onFolderColors,
 }: {
 	isEmpty: boolean;
 	query: string;
@@ -872,6 +876,10 @@ export function GraphChromeRow({
 	 *  the search box. */
 	viewMode: GraphViewMode;
 	onViewMode: (mode: GraphViewMode) => void;
+	/** Color-by-folder (fork feature, 3D only): the toggle shows beside
+	 *  the 2D/3D control while the 3D view is on. */
+	folderColors?: boolean;
+	onFolderColors?: (on: boolean) => void;
 }) {
 	return (
 		<>
@@ -897,6 +905,9 @@ export function GraphChromeRow({
 						/>
 					</div>
 					</Hint>
+					{viewMode === "3d" && onFolderColors && (
+						<GraphFolderColorsToggle on={folderColors} onChange={onFolderColors} />
+					)}
 					<GraphViewModeToggle mode={viewMode} onMode={onViewMode} />
 					</div>
 					{noMatch && (
@@ -933,6 +944,49 @@ export function GraphChromeRow({
 				</div>
 			)}
 		</>
+	);
+}
+
+/** The color-by-folder switch (fork feature): one icon button beside the
+ *  2D/3D control, shown in 3D only. Exported for render pins. */
+export function GraphFolderColorsToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+	return (
+		<Hint label={on ? "Plain node colors" : "Color nodes by folder"} side="bottom">
+			<button
+				type="button"
+				aria-pressed={on}
+				aria-label="Color nodes by folder"
+				data-testid="graph-folder-colors"
+				onClick={() => onChange(!on)}
+				className={`flex size-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+					on ? "bg-accent text-foreground" : "bg-background text-muted-foreground hover:text-foreground"
+				}`}
+			>
+				<PaletteIcon className="size-3.5" />
+			</button>
+		</Hint>
+	);
+}
+
+/** The folder-color legend (fork feature): bottom-left of the 3D view
+ *  while color-by-folder is on. Exported for render pins. */
+export function GraphFolderColorsLegend({ entries, mode }: {
+	entries: ReadonlyArray<{ folderId: string; name: string; hue: number; count: number }>;
+	mode: "dark" | "light";
+}) {
+	if (entries.length === 0) return null;
+	return (
+		<div data-testid="graph-folder-legend" className="graph-chrome-fade-in pointer-events-auto absolute bottom-3 left-3 max-h-[40%] max-w-56 overflow-y-auto rounded-xl border bg-card/85 px-2.5 py-2 text-[11px] shadow-lg backdrop-blur">
+			<ul className="space-y-1">
+				{entries.map((e) => (
+					<li key={e.folderId} className="flex items-center gap-2">
+						<span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: folderHex(e.hue, mode) }} />
+						<span className="min-w-0 flex-1 truncate">{e.name}</span>
+						<span className="tabular-nums text-muted-foreground">{e.count}</span>
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 
@@ -1147,6 +1201,22 @@ export function GraphView({
 			// Storage blocked: 2D.
 		}
 	}, []);
+	const [folderColors, setFolderColorsState] = useState(false);
+	useEffect(() => {
+		try {
+			if (localStorage.getItem(FOLDER_COLORS_STORAGE_KEY) === "1") setFolderColorsState(true);
+		} catch {
+			// Storage blocked: off.
+		}
+	}, []);
+	const setFolderColors = (on: boolean) => {
+		setFolderColorsState(on);
+		try {
+			localStorage.setItem(FOLDER_COLORS_STORAGE_KEY, on ? "1" : "0");
+		} catch {
+			// best-effort
+		}
+	};
 	const setViewMode = (mode: GraphViewMode) => {
 		setViewModeState(mode);
 		// Anchored UI belongs to the outgoing renderer's camera.
@@ -1190,6 +1260,13 @@ export function GraphView({
 		impLinks: snapshot.impLinks,
 	}), [organization, snapshot, folderSelection, listedFolders]);
 	const filtering = query.trim() !== "" || folderVisibleIds !== null;
+	// Color-by-folder (fork feature, 3D only): each proposition takes its
+	// top-level folder's hue (core/folder-colors.ts).
+	const coloring = useMemo(() => !folderColors || viewMode !== "3d" || !organization || !snapshot ? null : folderColoring({
+		organization,
+		propositionIds: snapshot.propositions.map((node) => node.id),
+		nodeSources: snapshot.nodeSessions,
+	}), [folderColors, viewMode, organization, snapshot]);
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
 	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
@@ -1687,7 +1764,9 @@ export function GraphView({
 			renderer.setData({
 				nodes: snapshot.nodes.map((n) => {
 					const p = ledger.get(n.id) ?? { x: 0, y: 0, z: 0 };
-					return { id: n.id, x: p.x, y: p.y, z: p.z, label: n.name };
+					const folder = coloring?.nodeFolder.get(n.id);
+					const hue = folder === undefined ? undefined : coloring?.legend.find((e) => e.folderId === folder)?.hue;
+					return { id: n.id, x: p.x, y: p.y, z: p.z, label: n.name, ...(hue === undefined ? {} : { color: folderHex(hue, resolvedMode) }) };
 				}),
 				edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
 				logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
@@ -1706,7 +1785,7 @@ export function GraphView({
 		return () => {
 			cancelled = true;
 		};
-	}, [snapshot, viewMode, renderer3dVersion, resolvedMode, colors]);
+	}, [snapshot, viewMode, renderer3dVersion, resolvedMode, colors, coloring]);
 
 	// Feed #1 — data: positions + edges + clusters + resolved colors. Runs
 	// after the layout effect (same commit, declaration order) and after
@@ -1826,6 +1905,7 @@ export function GraphView({
 							    a canvas that held a 2d context can never become WebGL. */}
 							<canvas key="graph-3d" ref={canvas3dRef} className="block h-full w-full touch-none" />
 							<canvas key="graph-3d-labels" ref={labelCanvasRef} className="pointer-events-none absolute inset-0 block h-full w-full" />
+							{coloring && <GraphFolderColorsLegend entries={coloring.legend} mode={resolvedMode} />}
 						</>
 					) : (
 						<canvas key="graph-2d" ref={canvasRef} className="block h-full w-full touch-none" />
@@ -1939,6 +2019,8 @@ export function GraphView({
 					onOpenChains={() => setChainsOpen(true)}
 					viewMode={viewMode}
 					onViewMode={setViewMode}
+					folderColors={folderColors}
+					onFolderColors={setFolderColors}
 				/>
 			</div>
 

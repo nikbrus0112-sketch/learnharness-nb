@@ -17,6 +17,7 @@ file the fork changes, and the sync PR uses it to flag conflicts in our files.
 | New teach sessions get their own cluster in the graph (2D + 3D), plus a "Re-arrange layout" button | this PR | `src/core/layout.ts`, `src/core/layout-3d.ts`, `src/core/layout-settle.ts`, `src/server/commit-positions.ts`, `app/api/graph/positions/relayout/route.ts`, `components/graph-view.tsx` | `tests/session-cluster-placement.test.ts` |
 | Claude Code CLI keeps thinking signatures, so the narration guard works | `ad2664f` (#3) | `src/agent/claude-code/cli-events.ts`, `src/agent/claude-code/stream.ts`, `docs/claude-code.md` | `tests/claude-code-thinking-signature.test.ts` |
 | "Check for Updates…" rebuilds from this fork (self-built app only) | this PR | `electron/fork-update.cjs`, `electron/main.cjs` (6 lines), `scripts/fork/update-local.sh` | manual (Phase 5.3) |
+| Color 3D graph nodes by top-level folder (palette toggle + legend, 3D only) | this PR | `src/core/folder-colors.ts`, `src/core/index.ts` (1 line), `components/graph-canvas-3d.ts`, `components/graph-view.tsx` | `tests/folder-colors.test.ts` |
 | Upstream auto-sync tooling | `57df4fb` (#2) and later | `.github/workflows/upstream-sync.yml`, `scripts/fork/*`, `CUSTOM.md` | the workflow's own runs |
 
 ## Workflows turned off in this fork

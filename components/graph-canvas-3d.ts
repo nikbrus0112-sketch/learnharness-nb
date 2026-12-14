@@ -122,6 +122,9 @@ export interface CanvasNode3D {
 	y: number;
 	z: number;
 	label: string;
+	/** Per-node sphere color (hex), e.g. the folder coloring; absent =
+	 *  colors.node. */
+	color?: string;
 }
 
 export interface CanvasData3D {
@@ -474,6 +477,7 @@ export class GraphCanvas3DRenderer {
 	private tmpM = new Matrix4();
 	private tmpQ = new Quaternion();
 	private tmpS = new Vector3();
+	private tmpC = new Color();
 	private upAxis = new Vector3(0, 1, 0);
 	private raycaster = new Raycaster();
 	private ndc = new Vector2();
@@ -596,7 +600,9 @@ export class GraphCanvas3DRenderer {
 		this.data = data;
 		this.nodeById = new Map(data.nodes.map((n) => [n.id, n]));
 		this.sphere = boundingSphere(data.nodes);
-		this.nodeMaterial.color.set(data.colors.node);
+		// Sphere colors ride the per-instance color buffer (buildGeometry):
+		// the material stays white so instance colors land unscaled.
+		this.nodeMaterial.color.set(0xffffff);
 		this.headMaterial.color.set(data.colors.edge);
 		this.edgeMaterial.color.set(data.colors.edge);
 		this.ensureCapacity(data);
@@ -1090,6 +1096,7 @@ export class GraphCanvas3DRenderer {
 			}
 			this.nodeMesh = new InstancedMesh(this.sphereGeometry, this.nodeMaterial, nodeCap);
 			this.nodeMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+			this.nodeMesh.instanceColor = new InstancedBufferAttribute(new Float32Array(nodeCap * 3), 3).setUsage(DynamicDrawUsage);
 			this.nodeMesh.frustumCulled = false;
 			this.scene.add(this.nodeMesh);
 		}
@@ -1146,11 +1153,13 @@ export class GraphCanvas3DRenderer {
 		for (const n of data.nodes) {
 			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
 			this.tmpM.compose(this.tmpV.set(n.x, n.y, n.z), this.tmpQ, this.tmpS);
+			this.nodeMesh.setColorAt(ni, this.tmpC.set(n.color ?? data.colors.node));
 			this.nodeMesh.setMatrixAt(ni++, this.tmpM);
 			this.nodeIds.push(n.id);
 		}
 		this.nodeMesh.count = ni;
 		this.nodeMesh.instanceMatrix.needsUpdate = true;
+		if (this.nodeMesh.instanceColor) this.nodeMesh.instanceColor.needsUpdate = true;
 
 		// Edges + cone heads (the 2D argument geometry: lines INTO an
 		// implication node are headless and meet at its center; the line
@@ -1362,8 +1371,9 @@ export class GraphCanvas3DRenderer {
 				const inner = p.r;
 				const outer = p.r * GLOW_SCALE;
 				const glow = ctx.createRadialGradient(p.x, p.y, inner, p.x, p.y, outer);
-				glow.addColorStop(0, rgbaFromHex(data.colors.node, GLOW_ALPHA * this.hoverFade));
-				glow.addColorStop(1, rgbaFromHex(data.colors.node, 0));
+				const halo = this.nodeById.get(hn.id)?.color ?? data.colors.node;
+				glow.addColorStop(0, rgbaFromHex(halo, GLOW_ALPHA * this.hoverFade));
+				glow.addColorStop(1, rgbaFromHex(halo, 0));
 				ctx.fillStyle = glow;
 				ctx.beginPath();
 				ctx.arc(p.x, p.y, outer, 0, Math.PI * 2);
