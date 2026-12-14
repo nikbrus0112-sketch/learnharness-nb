@@ -5,6 +5,8 @@ components/graph-canvas-3d.ts
 components/graph-view.tsx
 config.ts
 docs/claude-code.md
+electron/fork-update.cjs
+electron/main.cjs
 package-lock.json
 package.json
 scripts/fork/custom-files.txt

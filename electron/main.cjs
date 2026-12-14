@@ -36,6 +36,7 @@ const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { registerUIPreferences } = require("./ui-preferences.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { forkRepo, checkForkUpdates } = require("./fork-update.cjs"); // fork-only, see CUSTOM.md
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -511,6 +512,11 @@ function automaticUpdatesEnabled() {
 }
 
 function checkForUpdates({ manual = false } = {}) {
+	// Fork-only: a self-built app updates from its git checkout, never from upstream releases.
+	if (forkRepo(app)) {
+		if (manual) checkForkUpdates({ app, dialog, log, parent: BrowserWindow.getFocusedWindow() });
+		return;
+	}
 	if (!autoUpdater) return;
 	if (!manual && !automaticUpdatesEnabled()) {
 		log("auto-update: automatic check skipped (turned off in Settings)");

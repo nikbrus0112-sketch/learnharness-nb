@@ -3,6 +3,7 @@
 #
 #   scripts/fork/update-local.sh            # pull, rebuild, install, reopen
 #   scripts/fork/update-local.sh --no-pull  # rebuild what is checked out now
+#   (the app's "Check for Updates…" runs it with --from-app, in the background)
 #
 # Steps: refuse if there are uncommitted edits -> git pull --ff-only ->
 # npm ci (only when package-lock.json changed or node_modules is missing) ->
@@ -12,13 +13,32 @@
 # If any build step fails, the installed app is left exactly as it was.
 set -euo pipefail
 
+pull=1; from_app=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-pull) pull=0 ;;
+    --from-app) from_app=1 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+# A GUI app starts this with a bare PATH; make Homebrew's node/npm/git reachable.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 app_name="LearnHarness"
 installed="/Applications/${app_name}.app"
 backup_dir="$HOME/.learnharness-backup"
+user_data="$HOME/Library/Application Support/${app_name}"
 cd "$repo"
 
 say() { printf '\n==> %s\n' "$*"; }
+notify() {
+  [ "$from_app" = 1 ] || return 0
+  osascript -e "display notification \"$1\" with title \"LearnHarness update\"" >/dev/null 2>&1 || true
+}
+trap 'notify "Update failed; the current app was left as it was. Details: ~/Library/Logs/${app_name}/fork-update.log"' ERR
+[ "$from_app" = 1 ] && printf '\n===== %s =====\n' "$(date)"
 
 [ "$(uname -s)" = Darwin ] || { echo "This script builds the macOS app; run it on the Mac." >&2; exit 1; }
 
@@ -27,11 +47,12 @@ dirty="$(git status --porcelain --untracked-files=no -- . ':(exclude)next-env.d.
 if [ -n "$dirty" ]; then
   echo "Uncommitted changes in $repo; commit or stash them first:" >&2
   echo "$dirty" >&2
+  notify "Update skipped: uncommitted changes in $repo"
   exit 1
 fi
 
 before="$(git rev-parse HEAD)"
-if [ "${1:-}" != "--no-pull" ]; then
+if [ "$pull" = 1 ]; then
   say "Pulling main"
   git checkout -q -- next-env.d.ts 2>/dev/null || true
   git switch -q main
@@ -46,6 +67,7 @@ if [ ! -d node_modules ] || ! git diff --quiet "$before" "$after" -- package-loc
   npm run plugins:setup
 fi
 
+notify "Rebuilding LearnHarness; it will restart in a few minutes."
 say "Building"
 rm -rf dist .next/standalone
 npm run build
@@ -71,6 +93,9 @@ if [ -d "$installed" ]; then
 fi
 ditto "$built" "$installed"
 xattr -dr com.apple.quarantine "$installed" 2>/dev/null || true
+# Tells the app's "Check for Updates…" to update from this checkout.
+mkdir -p "$user_data"
+printf '{ "repo": "%s" }\n' "$repo" > "$user_data/fork-update.json"
 
 say "Done: $(git log -1 --format='%h %s')"
 echo "Previous app kept at $backup_dir/${app_name}.app"
