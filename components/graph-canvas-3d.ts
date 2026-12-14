@@ -629,11 +629,12 @@ export class GraphCanvas3DRenderer {
 		this.markDirty();
 	}
 
-	setPhysicsTuning(input: Partial<PhysicsTuning>): void {
+	setPhysicsTuning(input: Partial<PhysicsTuning>, reheat = true): void {
 		this.physicsTuning = sanitizePhysicsTuning(input);
 		this.buildSim();
-		// Reheat (the 2D rule): a tuning change visibly re-forms the graph.
-		if (this.sim) {
+		// Reheat (the 2D rule): a user tuning change visibly re-forms the
+		// graph; the initial feed (saved tuning on load) leaves it still.
+		if (this.sim && reheat) {
 			this.sim.alpha(1);
 			this.simActive = true;
 		}
