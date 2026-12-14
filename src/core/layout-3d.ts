@@ -48,6 +48,7 @@ import {
 	INCREMENTAL_GRAVITY,
 	LINK_DISTANCE,
 	depthStructure,
+	groupNewNodes,
 	linkShape,
 	type DepthAnchorMode,
 	type ImpLink,
@@ -370,6 +371,97 @@ export function incrementalLayout3D(
 	}
 	const depthSpread = Math.max(radius2D * 0.5, 20);
 
+	// New-node placement per cluster (the 2026-12-14 overlap fix; the 2D
+	// rules in layout.ts planNewNodePlacement, on a sphere): a brand-new
+	// cluster gets ONE slot outside the core and its centroid is held
+	// there; a new node of an existing cluster seeds inside that cluster.
+	const slotOf = new Map<string, { slot: Position3D; radius: number; members: string[] }>();
+	const slotGroups: { slot: Position3D; radius: number; members: string[] }[] = [];
+	const warmSeed = new Map<string, { x: number; y: number; z: number; radius: number }>();
+	if (hasCore) {
+		const { clusterOf, cold, warm } = groupNewNodes(nodes, anchors, adjacency, options.clusters);
+		const stats = new Map<number, { x: number; y: number; z: number; r: number; n: number }>();
+		for (const [id, a] of anchors) {
+			const c = clusterOf.get(id);
+			if (c === undefined) continue;
+			const st = stats.get(c) ?? { x: 0, y: 0, z: 0, r: 0, n: 0 };
+			st.x += a.x;
+			st.y += a.y;
+			st.z += a.z;
+			st.n++;
+			stats.set(c, st);
+		}
+		for (const st of stats.values()) {
+			st.x /= st.n;
+			st.y /= st.n;
+			st.z /= st.n;
+		}
+		for (const [id, a] of anchors) {
+			const c = clusterOf.get(id);
+			if (c === undefined) continue;
+			const st = stats.get(c)!;
+			st.r += Math.hypot(a.x - st.x, a.y - st.y, a.z - st.z) / st.n;
+		}
+		for (const [id, c] of warm) {
+			const st = stats.get(c)!;
+			warmSeed.set(id, { x: st.x, y: st.y, z: st.z, radius: Math.max(st.r, LINK_DISTANCE) * 0.6 });
+		}
+		const used: [number, number, number][] = [];
+		for (const members of cold) {
+			let dx = 0;
+			let dy = 0;
+			let dz = 0;
+			let contacts = 0;
+			for (const id of members) {
+				for (const nbr of adjacency.get(id) ?? []) {
+					const a = anchors.get(nbr);
+					if (!a) continue;
+					dx += a.x;
+					dy += a.y;
+					dz += a.z;
+					contacts++;
+				}
+			}
+			if (contacts > 0) {
+				dx = dx / contacts - cx;
+				dy = dy / contacts - cy;
+				dz = dz / contacts - cz;
+			}
+			const rand = seededRandom(`cluster-slot:${members[0]}`);
+			const randomDir = (): [number, number, number] => {
+				const u = rand() * 2 - 1;
+				const theta = rand() * Math.PI * 2;
+				const s = Math.sqrt(1 - u * u);
+				return [s * Math.cos(theta), u, s * Math.sin(theta)];
+			};
+			const len = Math.hypot(dx, dy, dz);
+			let dir: [number, number, number] = len > 1e-6 ? [dx / len, dy / len, dz / len] : randomDir();
+			// Keep clear (~30°) of slots this settle already handed out.
+			for (let tries = 0; tries < 12; tries++) {
+				if (!used.some((u) => u[0] * dir[0] + u[1] * dir[1] + u[2] * dir[2] > Math.cos(Math.PI / 6))) break;
+				dir = randomDir();
+			}
+			used.push(dir);
+			const radius = LINK_DISTANCE * 0.75 * Math.cbrt(members.length) * 1.3;
+			const distance = rimRadius + radius;
+			const group = {
+				slot: { x: cx + dir[0] * distance, y: cy + dir[1] * distance, z: cz + dir[2] * distance },
+				radius,
+				members,
+			};
+			slotGroups.push(group);
+			for (const id of members) slotOf.set(id, group);
+		}
+	}
+	// A point uniformly in a ball of radius r around c (seeded).
+	const inBall = (rand: () => number, c: Position3D, r: number): Position3D => {
+		const u = rand() * 2 - 1;
+		const theta = rand() * Math.PI * 2;
+		const s = Math.sqrt(1 - u * u);
+		const d = Math.cbrt(rand()) * r;
+		return { x: c.x + s * Math.cos(theta) * d, y: c.y + u * d, z: c.z + s * Math.sin(theta) * d };
+	};
+
 	const simNodes: LayoutNode3D[] = nodes.map((node) => {
 		const rand = seededRandom(node.id);
 		const anchor = anchors.get(node.id);
@@ -403,10 +495,16 @@ export function incrementalLayout3D(
 				nz += na.z;
 				found++;
 			}
-			if (found > 0) {
+			const group = slotOf.get(node.id);
+			const warm = warmSeed.get(node.id);
+			if (group) {
+				({ x, y, z } = inBall(rand, group.slot, group.radius));
+			} else if (found > 0) {
 				x = nx / found + (rand() - 0.5) * 8;
 				y = ny / found + (rand() - 0.5) * 8;
 				z = nz / found + (rand() - 0.5) * 8;
+			} else if (warm) {
+				({ x, y, z } = inBall(rand, warm, warm.radius));
 			} else {
 				// A uniform direction on the sphere (seeded), rim radius.
 				const u = rand() * 2 - 1;
@@ -446,6 +544,33 @@ export function incrementalLayout3D(
 				n.x = a.x + ((n.x ?? 0) - a.x) * retention;
 				n.y = a.y + ((n.y ?? 0) - a.y) * retention;
 				n.z = a.z + ((n.z ?? 0) - a.z) * retention;
+			}
+			// New-cluster slot hold: rigid centroid shift (see layout.ts).
+			for (const group of slotGroups) {
+				let gx = 0;
+				let gy = 0;
+				let gz = 0;
+				let count = 0;
+				for (const id of group.members) {
+					const n = byId.get(id);
+					if (!n) continue;
+					gx += n.x ?? 0;
+					gy += n.y ?? 0;
+					gz += n.z ?? 0;
+					count++;
+				}
+				if (count === 0) continue;
+				const k = 1 - retention;
+				const dx = (group.slot.x - gx / count) * k;
+				const dy = (group.slot.y - gy / count) * k;
+				const dz = (group.slot.z - gz / count) * k;
+				for (const id of group.members) {
+					const n = byId.get(id);
+					if (!n || n.fx != null || n.fy != null || n.fz != null) continue;
+					n.x = (n.x ?? 0) + dx;
+					n.y = (n.y ?? 0) + dy;
+					n.z = (n.z ?? 0) + dz;
+				}
 			}
 		}
 	}
