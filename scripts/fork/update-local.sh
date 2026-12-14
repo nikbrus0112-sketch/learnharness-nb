@@ -55,7 +55,14 @@ if [ "$pull" = 1 ]; then
   say "Pulling main"
   git checkout -q -- next-env.d.ts 2>/dev/null || true
   git switch -q main
+  self_before="$(git hash-object "$0")"
   git pull --ff-only origin main
+  # Bash keeps running the copy it started with; if the pull changed this
+  # script, restart on the new version so its fixes apply to this update.
+  if [ "$(git hash-object "$0")" != "$self_before" ]; then
+    say "Update script changed; restarting it"
+    if [ "$from_app" = 1 ]; then exec /bin/bash "$0" --no-pull --from-app; else exec /bin/bash "$0" --no-pull; fi
+  fi
 fi
 echo "Now at $(git log -1 --format='%h %s')"
 
