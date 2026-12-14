@@ -15,6 +15,7 @@ scripts/fork/update-local.sh
 src/agent/claude-code/cli-events.ts
 src/agent/claude-code/stream.ts
 src/core/contracts/graph.ts
+src/core/folder-colors.ts
 src/core/graph-deletion.ts
 src/core/index.ts
 src/core/layout-3d.ts
@@ -25,6 +26,7 @@ src/server/index.ts
 src/store/graph.ts
 tests/claude-code-thinking-signature.test.ts
 tests/extraction.test.ts
+tests/folder-colors.test.ts
 tests/graph-canvas-3d.test.ts
 tests/graph.test.ts
 tests/layout-3d.test.ts
