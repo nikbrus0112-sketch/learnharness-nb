@@ -78,8 +78,14 @@ say "Building"
 rm -rf dist .next/standalone
 npm run build
 node scripts/build-server.mjs
+# The .icon (Icon Composer) asset needs Xcode 26's actool; without full Xcode,
+# fall back to the plain .icns that ships beside it.
+icon_args=()
+if ! xcrun actool --version >/dev/null 2>&1 && [ -f build/icon.icns ]; then
+  icon_args=(-c.mac.icon=build/icon.icns)
+fi
 npx electron-builder --mac --arm64 --dir \
-  -c.mac.identity=null -c.mac.notarize=false
+  -c.mac.identity=null -c.mac.notarize=false "${icon_args[@]}"
 built="$repo/dist/mac-arm64/${app_name}.app"
 [ -d "$built" ] || { echo "Build finished but $built is missing." >&2; exit 1; }
 
