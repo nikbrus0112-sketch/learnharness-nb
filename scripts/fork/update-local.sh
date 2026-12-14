@@ -6,7 +6,7 @@
 #   (the app's "Check for Updates…" runs it with --from-app, in the background)
 #
 # Steps: refuse if there are uncommitted edits -> git pull --ff-only ->
-# npm ci (only when package-lock.json changed or node_modules is missing) ->
+# npm ci (only when a lockfile changed since the last install) -> plugin setup ->
 # Next build + bundled server -> unsigned, unnotarized .app (electron-builder --dir)
 # -> quit the running app -> move the old app to ~/.learnharness-backup/ ->
 # copy the new one into /Applications -> open it.
@@ -51,21 +51,27 @@ if [ -n "$dirty" ]; then
   exit 1
 fi
 
-before="$(git rev-parse HEAD)"
 if [ "$pull" = 1 ]; then
   say "Pulling main"
   git checkout -q -- next-env.d.ts 2>/dev/null || true
   git switch -q main
   git pull --ff-only origin main
 fi
-after="$(git rev-parse HEAD)"
 echo "Now at $(git log -1 --format='%h %s')"
 
-if [ ! -d node_modules ] || ! git diff --quiet "$before" "$after" -- package-lock.json; then
+# Reinstall when any lockfile differs from what was last installed (a stamp in
+# node_modules), not just when this pull changed it, so a missed or failed
+# install is always caught up. Plugin setup also refreshes each plugin's SDK
+# types, which change without a lockfile change, so it runs every time.
+stamp=node_modules/.fork-update-lock-hash
+lock_hash="$(cat package-lock.json plugins/*/package-lock.json 2>/dev/null | shasum | cut -d' ' -f1)"
+if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$lock_hash" ]; then
   say "Installing dependencies (npm ci)"
   npm ci
-  npm run plugins:setup
+  echo "$lock_hash" > "$stamp"
 fi
+say "Setting up plugins"
+npm run plugins:setup
 
 notify "Rebuilding LearnHarness; it will restart in a few minutes."
 say "Building"
