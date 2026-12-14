@@ -101,11 +101,14 @@ jobs:
           # Plain push: a fast-forward of the branch we checked out. It is
           # refused (and the run fails loudly) if the branch moved meanwhile.
           git push origin "HEAD:refs/heads/$BASE"
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:${{ steps.up.outputs.pr_branch }}" --jq '.[0].number // empty')
+          branch="${{ steps.up.outputs.pr_branch }}"
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].number // empty')
+          [ -n "$pr" ] || pr=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=upstream-sync&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and (.body | contains(\"sync-branch: $branch\")))][0].number // empty")
           if [ -n "$pr" ]; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
               -f body="Resolved: a later sync merged upstream \`${{ steps.merge.outputs.upstream_sha }}\` cleanly into \`$BASE\` with all checks passing. Closing."
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f state=closed >/dev/null
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$pr" -f state=closed >/dev/null
           fi
           {
             echo "### Synced ${{ steps.merge.outputs.incoming }} upstream commit(s) into \`$BASE\`"
@@ -158,15 +161,34 @@ jobs:
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/labels" -f name=upstream-sync -f color=d93f0b \
             -f description="Automatic upstream sync needs attention" >/dev/null 2>&1 || true
+          # One open item per branch: the PR if Actions may open PRs here,
+          # otherwise an issue (Settings -> Actions -> "Allow GitHub Actions to
+          # create and approve pull requests" switches it to a PR).
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq '.[0].number // empty')
-          if [ -z "$pr" ]; then
-            pr=$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base="$BASE" -F body=@"$body" --jq .number)
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f 'labels[]=upstream-sync' >/dev/null
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER" >/dev/null || true
+          issue=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=upstream-sync&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and (.body | contains(\"sync-branch: $branch\")))][0].number // empty")
+          echo "<!-- sync-branch: $branch -->" >> "$body"
+          item="$pr"
+          if [ -z "$item" ] && [ -z "$issue" ]; then
+            item=$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base="$BASE" -F body=@"$body" --jq .number 2>/dev/null) || item=""
+            if [ -z "$item" ]; then
+              {
+                echo
+                echo "Compare: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch"
+              } >> "$body"
+              item=$(gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$body" --jq .number) || {
+                echo "::error::$title. Could not open a PR or an issue: allow Actions to create pull requests (Settings > Actions > General) or enable Issues. Details below."
+                cat "$body" >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+              }
+            fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$item/labels" -f 'labels[]=upstream-sync' >/dev/null
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$item/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER" >/dev/null || true
           else
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f title="$title" -F body=@"$body" >/dev/null
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="Still needs attention as of upstream \`$up_sha\`. $run_url" >/dev/null
+            item="${item:-$issue}"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$item" -f title="$title" -F body=@"$body" >/dev/null
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$item/comments" -f body="Still needs attention as of upstream \`$up_sha\`. $run_url" >/dev/null
           fi
-          echo "### Attention needed: #$pr" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Attention needed: #$item" >> "$GITHUB_STEP_SUMMARY"
           # Fail the run so GitHub's failure email reaches the owner too.
           exit 1
