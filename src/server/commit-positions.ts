@@ -20,7 +20,7 @@
  */
 import type { Position } from "../core/contracts.ts";
 import { deriveView, getGraph } from "../core/graph.ts";
-import { settleGraphLayout } from "../core/layout-settle.ts";
+import { relayoutGraph, settleGraphLayout } from "../core/layout-settle.ts";
 import { stores } from "./stores.ts";
 
 /** Max |x| or |y| accepted — NaN/Infinity clamp here, absurd too. */
@@ -69,4 +69,10 @@ export function commitPositions(input: unknown): Record<string, Position> {
 		}
 	}
 	return positions;
+}
+/** POST /api/graph/positions/relayout: rebuild both layout ledgers from
+ *  scratch, one session cluster at a time (core/layout-settle.ts
+ *  relayoutGraph) — the user's "Re-arrange layout" action. */
+export function relayoutPositions(): void {
+	relayoutGraph(stores.graphStore);
 }

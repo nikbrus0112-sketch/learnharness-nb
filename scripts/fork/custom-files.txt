@@ -1,6 +1,7 @@
 .github/workflows/upstream-sync.yml
 CUSTOM.md
 app/api/graph/positions-3d/route.ts
+app/api/graph/positions/relayout/route.ts
 components/graph-canvas-3d.ts
 components/graph-view.tsx
 config.ts
@@ -19,9 +20,11 @@ src/core/folder-colors.ts
 src/core/graph-deletion.ts
 src/core/index.ts
 src/core/layout-3d.ts
+src/core/layout-settle.ts
 src/core/layout.ts
 src/core/ports.ts
 src/server/commit-positions-3d.ts
+src/server/commit-positions.ts
 src/server/index.ts
 src/store/graph.ts
 tests/claude-code-thinking-signature.test.ts
@@ -33,4 +36,5 @@ tests/layout-3d.test.ts
 tests/notes-import-route.test.ts
 tests/positions-3d.test.ts
 tests/render-graph-chrome.test.tsx
+tests/session-cluster-placement.test.ts
 tests/worker-admission-integration.test.ts

@@ -634,6 +634,12 @@ export function incrementalLayout(
 	else if (hasCore) rimRadius = coreRadius * 1.15; // no connected anchors yet: bbox fallback
 	rimRadius += 4;
 
+	// Where new nodes go, per cluster (the 2026-12-14 overlap fix): see
+	// planNewNodePlacement. Only meaningful against an anchored core.
+	const placement = hasCore
+		? planNewNodePlacement(nodes, anchors, adjacency, options.clusters, { x: cx, y: cy }, rimRadius)
+		: null;
+
 	// Seed every node.
 	const simNodes: LayoutNode[] = nodes.map((node) => {
 		const rand = seededRandom(node.id);
@@ -658,9 +664,27 @@ export function incrementalLayout(
 					found++;
 				}
 			}
-			if (found > 0) {
+			const group = placement?.groupOf.get(node.id);
+			const warm = placement?.warmSeed.get(node.id);
+			if (group) {
+				// A brand-new cluster (a session's first batch): every member
+				// seeds inside the cluster's OWN slot outside the core, so the
+				// session forms its own blob instead of being scattered round
+				// the rim (or dragged into the core by a few cross-links).
+				const angle = rand() * Math.PI * 2;
+				const radius = Math.sqrt(rand()) * group.radius;
+				x = group.slot.x + Math.cos(angle) * radius;
+				y = group.slot.y + Math.sin(angle) * radius;
+			} else if (found > 0) {
 				x = sx / found + (rand() - 0.5) * 8;
 				y = sy / found + (rand() - 0.5) * 8;
+			} else if (warm) {
+				// Its cluster already has a home: seed there (not anchored —
+				// the links and the cluster pull settle it in).
+				const angle = rand() * Math.PI * 2;
+				const radius = Math.sqrt(rand()) * warm.radius;
+				x = warm.x + Math.cos(angle) * radius;
+				y = warm.y + Math.sin(angle) * radius;
 			} else if (hasCore) {
 				const angle = rand() * Math.PI * 2;
 				const radius = rimRadius + rand() * 8;
@@ -740,9 +764,219 @@ export function incrementalLayout(
 				}
 			}
 		}
+		// New-cluster slot hold (the group analogue of the anchor re-blend):
+		// the group's CENTROID is pulled back to its slot with the same
+		// per-tick retention, as a rigid shift — the members stay free to
+		// arrange themselves, but gravity cannot sink the new session into
+		// the core. Off-mode only (a depth mode owns the geometry).
+		if (placement && dMode === "off" && retention < 1) {
+			for (const group of placement.groups) {
+				let gx = 0;
+				let gy = 0;
+				let count = 0;
+				for (const id of group.members) {
+					const n = byId.get(id);
+					if (!n) continue;
+					gx += n.x ?? 0;
+					gy += n.y ?? 0;
+					count++;
+				}
+				if (count === 0) continue;
+				const dx = (group.slot.x - gx / count) * (1 - retention);
+				const dy = (group.slot.y - gy / count) * (1 - retention);
+				for (const id of group.members) {
+					const n = byId.get(id);
+					if (!n || n.fx != null || n.fy != null) continue;
+					n.x = (n.x ?? 0) + dx;
+					n.y = (n.y ?? 0) + dy;
+				}
+			}
+		}
 	}
 
 	const out = new Map<string, Position>();
 	for (const n of simNodes) out.set(n.id, { x: n.x ?? 0, y: n.y ?? 0 });
 	return out;
+}
+
+/** A brand-new cluster's reserved spot outside the anchored core. */
+export interface NewClusterGroup {
+	members: string[];
+	slot: Position;
+	/** Seed-disk radius (~ the blob's expected size). */
+	radius: number;
+}
+
+/**
+ * Where a settle puts nodes that have no previous position (the
+ * 2026-12-14 fix for "two teach sessions pile on top of each other").
+ *
+ * Before: a new node with no POSITIONED neighbor was treated as an
+ * orphan — seeded at a random angle on the rim AND anchored there. A new
+ * session's first batch is exactly that (its nodes link to each other,
+ * none of which is positioned yet), so the whole session was sprayed
+ * round the core, each node pinned to its own random rim spot, with its
+ * edges criss-crossing the older session.
+ *
+ * Now:
+ *  - COLD GROUP: the unpositioned members of a cluster with NO positioned
+ *    member (a new session), or, when no partition is supplied, a
+ *    connected component of unpositioned nodes touching nothing
+ *    positioned — 2+ nodes — gets ONE slot on the rim, facing the core
+ *    nodes it links to (else a direction hashed from its first id, kept
+ *    clear of slots already handed out in this settle). Its members seed
+ *    in a disk there and its centroid is held to the slot.
+ *  - WARM SEED: a new node with no positioned neighbor whose cluster
+ *    already has positioned members seeds inside that cluster's area.
+ *  - Everything else keeps the old rules (neighbor seeding; a lone
+ *    unlinked node is a rim orphan).
+ *
+ * Pure; exported for tests.
+ */
+export function planNewNodePlacement(
+	nodes: ReadonlyArray<{ id: string }>,
+	anchors: ReadonlyMap<string, Position>,
+	adjacency: ReadonlyMap<string, ReadonlyArray<string>>,
+	clusters: ReadonlyArray<{ members: ReadonlyArray<string> }> | undefined,
+	center: Position,
+	rimRadius: number,
+): {
+	groups: NewClusterGroup[];
+	groupOf: Map<string, NewClusterGroup>;
+	warmSeed: Map<string, { x: number; y: number; radius: number }>;
+} {
+	const { clusterOf, cold, warm } = groupNewNodes(nodes, anchors, adjacency, clusters);
+
+	// Positioned centroid + spread per cluster ("warm" clusters).
+	const warmStats = new Map<number, { x: number; y: number; r: number; n: number }>();
+	for (const [id, a] of anchors) {
+		const c = clusterOf.get(id);
+		if (c === undefined) continue;
+		const st = warmStats.get(c) ?? { x: 0, y: 0, r: 0, n: 0 };
+		st.x += a.x;
+		st.y += a.y;
+		st.n++;
+		warmStats.set(c, st);
+	}
+	for (const st of warmStats.values()) {
+		st.x /= st.n;
+		st.y /= st.n;
+	}
+	for (const [id, a] of anchors) {
+		const c = clusterOf.get(id);
+		if (c === undefined) continue;
+		const st = warmStats.get(c)!;
+		st.r += Math.hypot(a.x - st.x, a.y - st.y) / st.n;
+	}
+	const warmSeed = new Map<string, { x: number; y: number; radius: number }>();
+	for (const [id, c] of warm) {
+		const st = warmStats.get(c)!;
+		warmSeed.set(id, { x: st.x, y: st.y, radius: Math.max(st.r, LINK_DISTANCE) * 0.6 });
+	}
+
+	const groups: NewClusterGroup[] = [];
+	const groupOf = new Map<string, NewClusterGroup>();
+	const usedAngles: number[] = [];
+	const minGap = Math.PI / 6;
+	for (const members of cold) {
+		// Face the core nodes this group links to, when it links to any.
+		let sx = 0;
+		let sy = 0;
+		let contacts = 0;
+		for (const id of members) {
+			for (const nbr of adjacency.get(id) ?? []) {
+				const a = anchors.get(nbr);
+				if (!a) continue;
+				sx += a.x;
+				sy += a.y;
+				contacts++;
+			}
+		}
+		let angle: number;
+		const dx = contacts > 0 ? sx / contacts - center.x : 0;
+		const dy = contacts > 0 ? sy / contacts - center.y : 0;
+		if (Math.hypot(dx, dy) > 1e-6) angle = Math.atan2(dy, dx);
+		else angle = seededRandom(`cluster-slot:${members[0]}`)() * Math.PI * 2;
+		// Keep clear of the slots this settle already handed out.
+		for (let tries = 0; tries < 12; tries++) {
+			const clash = usedAngles.some((u) => Math.abs(Math.atan2(Math.sin(angle - u), Math.cos(angle - u))) < minGap);
+			if (!clash) break;
+			angle += 2.39996323; // golden angle
+		}
+		usedAngles.push(angle);
+		const radius = LINK_DISTANCE * 0.75 * Math.sqrt(members.length);
+		const distance = rimRadius + radius;
+		const group: NewClusterGroup = {
+			members,
+			slot: { x: center.x + Math.cos(angle) * distance, y: center.y + Math.sin(angle) * distance },
+			radius,
+		};
+		groups.push(group);
+		for (const id of members) groupOf.set(id, group);
+	}
+	return { groups, groupOf, warmSeed };
+}
+
+/**
+ * The grouping half of new-node placement, shared by the 2D and 3D
+ * engines (geometry is each engine's own). Over the nodes WITHOUT an
+ * anchor:
+ *  - `cold`: groups of 2+ that form a brand-new cluster — the members of
+ *    a cluster with no anchored member, or (unpartitioned nodes) a
+ *    connected component that touches nothing anchored;
+ *  - `warm`: node → cluster index, for new nodes whose cluster already
+ *    has anchored members.
+ * Deterministic (node order). Exported for tests.
+ */
+export function groupNewNodes(
+	nodes: ReadonlyArray<{ id: string }>,
+	anchors: { has(id: string): boolean },
+	adjacency: ReadonlyMap<string, ReadonlyArray<string>>,
+	clusters: ReadonlyArray<{ members: ReadonlyArray<string> }> | undefined,
+): { clusterOf: Map<string, number>; cold: string[][]; warm: Map<string, number> } {
+	const present = new Set(nodes.map((n) => n.id));
+	const isNew = (id: string) => present.has(id) && !anchors.has(id);
+	const clusterOf = new Map<string, number>();
+	clusters?.forEach((c, i) => {
+		for (const m of c.members) if (present.has(m) && !clusterOf.has(m)) clusterOf.set(m, i);
+	});
+	const anchoredClusters = new Set<number>();
+	for (const [id, c] of clusterOf) if (anchors.has(id)) anchoredClusters.add(c);
+
+	const keyed = new Map<string, string[]>();
+	const warm = new Map<string, number>();
+	const componentSeen = new Set<string>();
+	for (const node of nodes) {
+		if (!isNew(node.id)) continue;
+		const c = clusterOf.get(node.id);
+		if (c !== undefined) {
+			if (anchoredClusters.has(c)) warm.set(node.id, c);
+			else {
+				const key = `c${c}`;
+				let list = keyed.get(key);
+				if (!list) keyed.set(key, (list = []));
+				list.push(node.id);
+			}
+			continue;
+		}
+		if (componentSeen.has(node.id)) continue;
+		const comp: string[] = [];
+		let touchesCore = false;
+		const stack = [node.id];
+		componentSeen.add(node.id);
+		while (stack.length > 0) {
+			const id = stack.pop()!;
+			comp.push(id);
+			for (const nbr of adjacency.get(id) ?? []) {
+				if (anchors.has(nbr)) touchesCore = true;
+				else if (isNew(nbr) && !clusterOf.has(nbr) && !componentSeen.has(nbr)) {
+					componentSeen.add(nbr);
+					stack.push(nbr);
+				}
+			}
+		}
+		if (!touchesCore) keyed.set(`k${node.id}`, comp);
+	}
+	const cold = [...keyed.values()].filter((m) => m.length >= 2);
+	return { clusterOf, cold, warm };
 }

@@ -1,4 +1,4 @@
-import type { GraphChain, GraphNode, Position } from "./contracts.ts";
+import type { GraphChain, GraphNode, Position, Position3D } from "./contracts.ts";
 import { incrementalLayout } from "./layout.ts";
 import { attachImpToCommunities, birthSessionPartition } from "./session-clusters.ts";
 import { deriveView, getGraph } from "./graph.ts";
@@ -51,4 +51,53 @@ export function settleGraphLayout(graphStore: {
 		impLinks: view.impLinks,
 	});
 	graphStore.writePositions(Object.fromEntries(next));
+}
+
+/**
+ * RE-ARRANGE (the 2026-12-14 overlap fix's repair path): rebuild the 2D
+ * resting layout from scratch, one birth-session cluster at a time
+ * (largest first, the partition's own order), so every session gets its
+ * own region exactly as if it had arrived after the ones before it.
+ * Layouts saved before the fix keep their sprayed-out sessions forever
+ * otherwise — the settle only ever places NEW nodes. The 3D ledger is
+ * cleared too, so the 3D view re-seeds from the new 2D layout on its
+ * next open. Explicit user action only (the graph settings panel).
+ */
+export function relayoutGraph(graphStore: {
+	readNodes(): GraphNode[];
+	readChains(): GraphChain[];
+	writePositions(positions: Record<string, Position>): void;
+	writePositions3D(positions: Record<string, Position3D>): void;
+}): void {
+	const graph = getGraph(graphStore);
+	if (graph.nodes.length === 0) return;
+	const view = deriveView(graph);
+	const communities = birthSessionPartition(graph.nodes);
+	attachImpToCommunities(communities, graph.nodes, graph.chains);
+	const present = new Set(view.nodes.map((n) => n.id));
+	const placed = new Set<string>();
+	let positions = new Map<string, Position>();
+	const settleUpTo = (final: boolean) => {
+		const nodes = final ? view.nodes : view.nodes.filter((n) => placed.has(n.id));
+		const edges = final ? view.edges : view.edges.filter((e) => placed.has(e.from) && placed.has(e.to));
+		positions = incrementalLayout(nodes, edges, positions, {
+			clusters: communities,
+			...(final ? { logicalEdges: view.logicalEdges, impLinks: view.impLinks } : {}),
+		});
+	};
+	for (const community of communities) {
+		let added = false;
+		for (const id of community.members) {
+			if (present.has(id) && !placed.has(id)) {
+				placed.add(id);
+				added = true;
+			}
+		}
+		if (added) settleUpTo(false);
+	}
+	// Whatever no cluster claimed (and the depth-structure inputs) lands
+	// in one last incremental pass over the whole view.
+	settleUpTo(true);
+	graphStore.writePositions(Object.fromEntries(positions));
+	graphStore.writePositions3D({});
 }
