@@ -10,6 +10,13 @@ Generated figures keep their own colors and existing inversion controls. Plugins
 that use the app's CSS tokens inherit them; plugin-specific palettes and artwork
 are not rewritten.
 
+## Matching the system
+
+**Match system** (on by default) follows the operating system's light/dark setting:
+Ivory in light mode, Default in dark mode, switching live. The other themes apply
+only while it is off; your selected theme is kept for then. Color overrides apply
+to both.
+
 ## Overriding single colors
 
 The **Colors** block under the theme grid has one field per theme color. A filled

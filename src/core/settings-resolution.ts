@@ -222,6 +222,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		},
 		appearance: {
 			theme: appearance.theme ?? factoryAppearance.theme,
+			matchSystem: appearance.matchSystem ?? factoryAppearance.matchSystem,
 			background: appearance.background ?? factoryAppearance.background,
 			colors: appearance.colors ?? factoryAppearance.colors,
 			fontFamily: appearance.fontFamily ?? factoryAppearance.fontFamily,

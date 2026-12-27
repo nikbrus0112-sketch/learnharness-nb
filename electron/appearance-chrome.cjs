@@ -25,13 +25,16 @@ function normalizeAppearance(a) {
 	return {
 		mode: a?.mode === "light" ? "light" : "dark",
 		background: typeof a?.background === "string" && HEX.test(a.background) ? a.background : null,
+		...(a?.matchSystem === true ? { matchSystem: true } : {}),
 	};
 }
 
 /** Preserve Electron's pre-theme OS-following menus/dialogs for dark.
- * The app/window palette itself remains pinned to the selected theme. */
-function themeSourceFor(mode) {
-	return mode === "light" ? "light" : "system";
+ * The app/window palette itself remains pinned to the selected theme.
+ * Matching the system must never pin: a "light" source would make the
+ * renderer's prefers-color-scheme report light forever. */
+function themeSourceFor(mode, matchSystem = false) {
+	return mode === "light" && !matchSystem ? "light" : "system";
 }
 
 /** Mirror the server's data path in external-dev mode, not the shell's
@@ -41,10 +44,16 @@ function serverDataDir({ devUrl, env, packagedDataDir, repoRoot }) {
 	return env.LH_DATA_DIR ? path.resolve(env.LH_DATA_DIR) : path.join(repoRoot, "data");
 }
 
-function readAppearance(dataDir) {
+/** `systemDark` is the OS setting; without it only the stored theme is read. */
+function readAppearance(dataDir, systemDark) {
 	let a;
 	try { a = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"))?.appearance; }
 	catch { /* absent/corrupt record = factory */ }
+	// On unless switched off, like core's factory; the pair is core's SYSTEM_THEMES.
+	if (typeof systemDark === "boolean" && a?.matchSystem !== false) {
+		const system = PRESET_APPEARANCE[systemDark ? "default" : "ivory"];
+		return { mode: system.mode, background: normalizeAppearance(a).background ?? system.background, matchSystem: true };
+	}
 	const id = typeof a?.theme === "string" ? a.theme : undefined;
 	let theme = Object.hasOwn(PRESET_APPEARANCE, id) ? PRESET_APPEARANCE[id] : PRESET_APPEARANCE.default;
 	if (typeof id === "string" && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !Object.hasOwn(PRESET_APPEARANCE, id)) {

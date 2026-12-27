@@ -68,6 +68,7 @@ function downloadJson(filename: string, data: unknown) {
 export function ThemeCards({
 	themes,
 	active,
+	locked = false,
 	appearance,
 	onSelect,
 	onRemoved,
@@ -77,6 +78,8 @@ export function ThemeCards({
 	themes: readonly Theme[];
 	/** The active theme — its card is pressed. */
 	active: Theme;
+	/** Match system is on: the cards dim and cannot be picked. */
+	locked?: boolean;
 	/** The record delta — the export applies its overrides. */
 	appearance: AppearanceSettings | undefined;
 	onSelect: (id: string) => void;
@@ -151,10 +154,11 @@ export function ThemeCards({
 								type="button"
 								data-testid={`theme-card-${theme.id}`}
 								aria-pressed={selected}
+								disabled={locked}
 								onClick={() => onSelect(theme.id)}
 								className={cn(
 									"flex w-full flex-col gap-2.5 rounded-lg border border-border bg-background p-3 text-left transition-colors",
-									selected ? SELECTED_FRAME : "hover:border-muted-foreground/50",
+									selected ? SELECTED_FRAME : locked ? "opacity-50" : "hover:border-muted-foreground/50",
 								)}
 							>
 								<Preview theme={theme} />

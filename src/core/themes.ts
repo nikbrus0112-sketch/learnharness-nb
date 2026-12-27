@@ -220,6 +220,12 @@ export function resolveTheme(id: string | null | undefined, customs: readonly Th
 	return BUILTIN_THEMES.find((t) => t.id === id) ?? customs.find((t) => t.id === id) ?? DEFAULT_THEME;
 }
 
+/** The fixed pair shown while `appearance.matchSystem` is on. */
+export const SYSTEM_THEMES: Readonly<Record<ThemeMode, Theme>> = {
+	dark: DEFAULT_THEME,
+	light: BUILTIN_THEMES.find((t) => t.id === "ivory")!,
+};
+
 /** The single place the two override homes merge onto the theme: the
  *  legacy keys (`background`, `mdRendering.boldColor/italicColor`) and
  *  `colors`. A null/absent override = the theme's color. */

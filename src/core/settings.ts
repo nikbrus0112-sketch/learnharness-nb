@@ -440,6 +440,10 @@ export interface AppearanceSettings {
 	 *  mode (dark/light) — the old `mode`/`lightBackground` keys are no
 	 *  longer read (theme wave, 2026-11-04). */
 	theme?: string;
+	/** Follow the operating system's light/dark setting with a fixed pair
+	 *  (core/themes.ts SYSTEM_THEMES); `theme` applies only while this is
+	 *  off. Default true. */
+	matchSystem?: boolean;
 	/** The background override (null = the theme's). Kept at its pre-theme
 	 *  key so existing records keep their color. */
 	background?: string | null;
@@ -594,6 +598,7 @@ export interface FactorySettings {
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
+		matchSystem: boolean;
 		background: string | null;
 		colors: AppearanceColorOverrides;
 		fontFamily: string | null;
@@ -622,6 +627,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
+		matchSystem: true,
 		background: null, // null = the active theme's background
 		colors: {}, // no overrides: every color is the theme's
 		fontFamily: null, // Source Sans 3
@@ -870,6 +876,8 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	// are no longer read — the theme declares the mode. Dropped here like
 	// the graph's dead rungs; the next appearance write flushes them.
 	if (isThemeId(raw.theme)) out.theme = raw.theme;
+	const matchSystem = boolOrDrop(raw.matchSystem);
+	if (matchSystem !== undefined) out.matchSystem = matchSystem;
 	if (raw.background !== undefined) out.background = sanitizeHexOrNull(raw.background);
 	if (raw.colors !== null && typeof raw.colors === "object" && !Array.isArray(raw.colors)) {
 		const colors: AppearanceColorOverrides = {};

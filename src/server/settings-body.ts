@@ -246,7 +246,7 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 	return { color: value };
 }
 
-/** appearance: { theme?, background?, colors?, fontFamily?,
+/** appearance: { theme?, matchSystem?, background?, colors?, fontFamily?,
  *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
  *  expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
@@ -257,6 +257,12 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 	if (raw.theme !== undefined) {
 		if (!isThemeId(raw.theme)) return { ok: false, error: "theme must be a theme id (lowercase slug)" };
 		settings.theme = raw.theme;
+	}
+	if (raw.matchSystem !== undefined) {
+		if (typeof raw.matchSystem !== "boolean") {
+			return { ok: false, error: "matchSystem must be a boolean" };
+		}
+		settings.matchSystem = raw.matchSystem;
 	}
 	if (raw.background !== undefined) {
 		const parsed = parseHexOrNull(raw.background, "background");

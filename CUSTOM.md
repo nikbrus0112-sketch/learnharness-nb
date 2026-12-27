@@ -18,6 +18,7 @@ file the fork changes, and the sync PR uses it to flag conflicts in our files.
 | Claude Code CLI keeps thinking signatures, so the narration guard works | `ad2664f` (#3) | `src/agent/claude-code/cli-events.ts`, `src/agent/claude-code/stream.ts`, `docs/claude-code.md` | `tests/claude-code-thinking-signature.test.ts` |
 | "Check for Updates…" rebuilds from this fork (self-built app only) | this PR | `electron/fork-update.cjs`, `electron/main.cjs` (6 lines), `scripts/fork/update-local.sh` | manual (Phase 5.3) |
 | Color 3D graph nodes by top-level folder (palette toggle + legend, 3D only) | this PR | `src/core/folder-colors.ts`, `src/core/index.ts` (1 line), `components/graph-canvas-3d.ts`, `components/graph-view.tsx` | `tests/folder-colors.test.ts` |
+| Theme follows the system's light/dark setting (Ivory / Default), with a "Match system" switch | this PR | `src/core/themes.ts`, `src/core/settings.ts`, `src/core/settings-resolution.ts`, `src/server/settings-body.ts`, `src/server/theme-boot.ts`, `src/server/index.ts` (1 line), `app/layout.tsx`, `components/settings/appearance.tsx`, `components/settings/appearance-section.tsx`, `components/settings/theme-cards.tsx`, `components/sidebar.tsx` (1 line), `electron/appearance-chrome.cjs`, `electron/main.cjs`, `electron/preload.cjs`, `docs/themes.md` | `tests/match-system-theme.test.tsx` |
 | Upstream auto-sync tooling | `57df4fb` (#2) and later | `.github/workflows/upstream-sync.yml`, `scripts/fork/*`, `CUSTOM.md` | the workflow's own runs |
 
 ## Workflows turned off in this fork
