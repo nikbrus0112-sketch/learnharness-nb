@@ -726,8 +726,8 @@ async function main() {
 		devUrl: process.env.LH_DEV_URL, env: process.env,
 		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
 	});
-	appearance = readAppearance(dataDir);
-	nativeTheme.themeSource = themeSourceFor(appearance.mode);
+	appearance = readAppearance(dataDir, nativeTheme.shouldUseDarkColors);
+	nativeTheme.themeSource = themeSourceFor(appearance.mode, appearance.matchSystem);
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
 	// spawn, no packaging, full HMR. The rest of this shell still applies
@@ -864,10 +864,16 @@ async function main() {
 	ipcMain.on("lh:appearance", (event, next) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
 		appearance = normalizeAppearance(next);
-		nativeTheme.themeSource = themeSourceFor(appearance.mode);
+		nativeTheme.themeSource = themeSourceFor(appearance.mode, appearance.matchSystem);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
 	});
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	reopenWindow = () => {
+		chatgpt?.resume();
+		subscriptions?.resume();
+		// The system may have changed while no window was open to report it.
+		if (appearance.matchSystem) appearance = readAppearance(dataDir, nativeTheme.shouldUseDarkColors);
+		return createWindow(url);
+	};
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});

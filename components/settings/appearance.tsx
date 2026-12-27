@@ -38,6 +38,7 @@ import {
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
 	resolveTheme,
+	SYSTEM_THEMES,
 	themeVars,
 	type AppearanceSettings,
 	type RenderedMode,
@@ -51,6 +52,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 	const f = FACTORY_SETTINGS.appearance;
 	return {
 		theme: delta?.theme ?? f.theme,
+		matchSystem: delta?.matchSystem ?? f.matchSystem,
 		background: delta?.background ?? f.background,
 		colors: delta?.colors ?? f.colors,
 		fontFamily: delta?.fontFamily ?? f.fontFamily,
@@ -173,9 +175,24 @@ export function AppearanceProvider({
 	);
 	const appliedRef = useRef<string>("");
 	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
+	// The OS light/dark setting; null until mounted (the server cannot know
+	// it) or where matchMedia is missing. Read in a LAYOUT effect so the
+	// corrected theme renders before the hydrated page paints.
+	const [systemMode, setSystemMode] = useState<RenderedMode | null>(null);
+	useLayoutEffect(() => {
+		const query = window.matchMedia?.("(prefers-color-scheme: light)");
+		if (!query) return;
+		const read = () => setSystemMode(query.matches ? "light" : "dark");
+		read();
+		query.addEventListener("change", read);
+		return () => query.removeEventListener("change", read);
+	}, []);
+	const matchSystem = appearance.matchSystem;
 	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
-		[appearance.theme, themes],
+		() => matchSystem && systemMode
+			? SYSTEM_THEMES[systemMode]
+			: resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
+		[appearance.theme, matchSystem, systemMode, themes],
 	);
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
@@ -236,8 +253,9 @@ export function AppearanceProvider({
 	// control overlay) follows the theme — absent in a browser.
 	const background = colors.background;
 	useEffect(() => {
-		window.lh?.setAppearance?.({ mode, background });
-	}, [mode, background]);
+		if (matchSystem && !systemMode) return; // the stored theme is not on screen
+		window.lh?.setAppearance?.({ mode, background, matchSystem });
+	}, [mode, background, matchSystem, systemMode]);
 
 	const refreshThemes = useCallback(async () => {
 		try {

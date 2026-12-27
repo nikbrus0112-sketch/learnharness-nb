@@ -40,6 +40,7 @@ import {
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
 	resolveSettings,
+	SYSTEM_THEMES,
 	THEME_COLOR_KEYS,
 	type AppearanceSettings,
 	type DisclosureKind,
@@ -340,7 +341,19 @@ export function AppearanceSection({
 
 	return (
 		<>
+			<SettingsRow
+				label="Match system"
+				hint={`${SYSTEM_THEMES.light.name} in light mode, ${SYSTEM_THEMES.dark.name} in dark mode. Turn off to pick a theme`}
+				testid="row-match-system"
+			>
+				<Toggle
+					checked={resolved.matchSystem}
+					label="Match system"
+					onChange={(on) => onSectionChange({ ...appearance, matchSystem: on })}
+				/>
+			</SettingsRow>
 			<ThemeCards
+				locked={resolved.matchSystem}
 				themes={themes}
 				active={activeTheme}
 				appearance={appearance}
@@ -350,7 +363,7 @@ export function AppearanceSection({
 					void refreshThemes();
 					// The server already fell back to Default; the write keeps the
 					// dialog's record mirror and the live vars in step with it.
-					if (removed.id === activeTheme.id) onSectionChange({ ...appearance, theme: "default" });
+					if (removed.id === appearance?.theme) onSectionChange({ ...appearance, theme: "default" });
 				}}
 			/>
 			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
