@@ -3,9 +3,12 @@
 #
 #   scripts/fork/update-local.sh            # pull, rebuild, install, reopen
 #   scripts/fork/update-local.sh --no-pull  # rebuild what is checked out now
+#   scripts/fork/update-local.sh --fork-only  # don't merge Amos's newer upstream main locally
 #   (the app's "Check for Updates…" runs it with --from-app, in the background)
 #
 # Steps: refuse if there are uncommitted edits -> git pull --ff-only ->
+# merge Amos's upstream main on a local branch `fork-local-build` when the
+# daily GitHub sync hasn't yet and it merges cleanly (else build without it) ->
 # npm ci (only when a lockfile changed since the last install) -> plugin setup ->
 # Next build + bundled server -> unsigned, unnotarized .app (electron-builder --dir)
 # -> quit the running app -> move the old app to ~/.learnharness-backup/ ->
@@ -13,11 +16,13 @@
 # If any build step fails, the installed app is left exactly as it was.
 set -euo pipefail
 
-pull=1; from_app=0
+pull=1; from_app=0; merge_upstream=""
 for arg in "$@"; do
   case "$arg" in
     --no-pull) pull=0 ;;
     --from-app) from_app=1 ;;
+    --fork-only) merge_upstream=0 ;;
+    --merge-upstream) merge_upstream=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -27,6 +32,10 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 app_name="LearnHarness"
+upstream_url="${LH_UPSTREAM_URL:-https://github.com/amosblomqvist/learnharness}"
+local_branch="fork-local-build"
+# Merging upstream goes with pulling, unless a flag says otherwise.
+[ -n "$merge_upstream" ] || merge_upstream="$pull"
 installed="/Applications/${app_name}.app"
 backup_dir="$HOME/.learnharness-backup"
 user_data="$HOME/Library/Application Support/${app_name}"
@@ -61,7 +70,36 @@ if [ "$pull" = 1 ]; then
   # script, restart on the new version so its fixes apply to this update.
   if [ "$(git hash-object "$0")" != "$self_before" ]; then
     say "Update script changed; restarting it"
-    if [ "$from_app" = 1 ]; then exec /bin/bash "$0" --no-pull --from-app; else exec /bin/bash "$0" --no-pull; fi
+    again=(--no-pull)
+    [ "$merge_upstream" = 1 ] && again+=(--merge-upstream) || again+=(--fork-only)
+    [ "$from_app" = 1 ] && again+=(--from-app)
+    exec /bin/bash "$0" "${again[@]}"
+  fi
+fi
+
+if [ "$merge_upstream" = 1 ]; then
+  # The daily GitHub sync merges Amos's main into the fork, but only once a
+  # day and only when it merges cleanly and passes the tests. To get his
+  # newest changes now, merge them here on a throwaway local branch, rebuilt
+  # from main every time (main itself always matches GitHub). If they
+  # conflict with the fork's changes, build without them and say so.
+  say "Checking Amos's main"
+  git switch -q main
+  git fetch --quiet "$upstream_url" +main:refs/remotes/upstream/main
+  if git merge-base --is-ancestor upstream/main HEAD; then
+    echo "Fork main already includes Amos's main."
+  else
+    git switch -q -C "$local_branch" main
+    if git -c user.name="LearnHarness updater" -c user.email="updater@localhost" \
+        merge --quiet --no-edit -m "Local build: merge upstream main ($(git rev-parse --short upstream/main))" upstream/main; then
+      echo "Merged $(git rev-list --count main..upstream/main) upstream commit(s) locally (not yet on GitHub)."
+    else
+      held="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+      git merge --abort
+      git switch -q main
+      echo "Amos's newer changes conflict with the fork in: $held; building without them."
+      notify "Amos's newest changes are held back (they conflict with your changes). Building your fork's latest."
+    fi
   fi
 fi
 echo "Now at $(git log -1 --format='%h %s')"
