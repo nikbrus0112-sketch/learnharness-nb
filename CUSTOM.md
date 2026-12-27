@@ -41,6 +41,14 @@ It pulls `main`, rebuilds, and swaps the new app into `/Applications`, keeping t
 previous one in `~/.learnharness-backup/`. It also writes
 `~/Library/Application Support/LearnHarness/fork-update.json`, after which the
 app's own **LearnHarness → Check for Updates…** (and Settings → Check for
-updates) does the same thing from inside the app: it shows what's new on the
-fork's `main`, and on "Update and Restart" rebuilds in the background, then
-restarts. Log: `~/Library/Logs/LearnHarness/fork-update.log`.
+updates) does the same thing from inside the app: it checks both the fork's
+`main` and Amos's upstream `main`, shows what's new, and on "Update and
+Restart" rebuilds in the background, then restarts. Log:
+`~/Library/Logs/LearnHarness/fork-update.log`.
+
+Upstream changes the daily sync hasn't merged yet are merged locally, on a
+branch `fork-local-build` that is recreated from `main` on every update (so
+`main` always matches GitHub). If they conflict with the fork's changes, the
+dialog lists the files and the update builds without them; they arrive once
+the "Upstream sync" PR on GitHub is resolved. `update-local.sh --fork-only`
+skips the local upstream merge.
